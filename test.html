@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Sundry smoke tests</title>
+  <style>
+    body { font-family: ui-monospace, monospace; background: #161412; color: #efe6d6; padding: 24px; }
+    .ok { color: #9be59b; }
+    .bad { color: #ff8080; }
+    li { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <h1>Sundry smoke</h1>
+  <ol id="out"></ol>
+  <script src="js/seed.js?v=2"></script>
+  <script src="js/store.js?v=2"></script>
+  <script src="js/share.js?v=2"></script>
+  <script>
+    const out = document.getElementById("out");
+    const results = [];
+    function assert(name, cond, extra) {
+      results.push({ name, ok: !!cond, extra: extra || "" });
+      const li = document.createElement("li");
+      li.className = cond ? "ok" : "bad";
+      li.textContent = (cond ? "PASS" : "FAIL") + " — " + name + (extra ? " (" + extra + ")" : "");
+      out.appendChild(li);
+    }
+
+    try {
+      Store.wipe();
+      assert("starts empty", Store.get().items.length === 0);
+
+      const item = Store.createItem({
+        name: "Test Pen",
+        maker: "Bic",
+        emoji: "🖊",
+        hue: 200,
+        description: "A pen.",
+        review: "It writes.",
+        score: 8,
+        tier: "a",
+        tags: "pen, test",
+        axes: [{ name: "Line", tier: "s" }],
+      });
+      assert("create item", item && item.id && item.name === "Test Pen");
+      assert("score 1-10", item.score === 8);
+      assert("letter rank", item.tier === "a");
+      assert("tags parsed", item.tags.includes("pen") && item.tags.includes("test"));
+      assert("axis saved", item.axes[0].name === "Line" && item.axes[0].tier === "s");
+
+      const list = Store.createList({ name: "Desk", description: "work" });
+      Store.addToList(list.id, item.id);
+      assert("list contains item", Store.list(list.id).itemIds.includes(item.id));
+      assert("new items dock", Store.list(list.id).placements[item.id].tier === "dock");
+
+      Store.place(list.id, item.id, "ss");
+      assert("place on SS", Store.list(list.id).placements[item.id].tier === "ss");
+
+      const two = Store.createItem({ name: "Ink", score: 6, tier: "b" });
+      Store.addToList(list.id, two.id);
+      Store.place(list.id, two.id, "ss");
+      const ss = Store.list(list.id).itemIds
+        .filter((id) => Store.list(list.id).placements[id].tier === "ss")
+        .sort((a, b) => Store.list(list.id).placements[a].order - Store.list(list.id).placements[b].order);
+      assert("two items on SS", ss.length === 2);
+
+      Store.place(list.id, two.id, "ss", item.id);
+      const ss2 = Store.list(list.id).itemIds
+        .filter((id) => Store.list(list.id).placements[id].tier === "ss")
+        .sort((a, b) => Store.list(list.id).placements[a].order - Store.list(list.id).placements[b].order);
+      assert("reorder before sibling", ss2[0] === two.id && ss2[1] === item.id, ss2.join(","));
+
+      const fresh = Store.list(list.id);
+      const items = fresh.itemIds.map((id) => Store.item(id));
+      const payload = Share.encodeListRaw(fresh, items);
+      assert("share payload", typeof payload === "string" && payload.length > 4);
+      const decoded = Share.decodeListRaw(payload);
+      assert("share name", decoded.list.name === "Desk");
+      assert("share items", decoded.items.length === 2);
+      assert("share placement", decoded.list.placements[item.id].tier === "ss");
+
+      Store.updateItem(item.id, { score: 11, name: "  " });
+      const after = Store.item(item.id);
+      assert("score clamped", after.score === 10);
+      assert("blank name ignored", after.name === "Test Pen");
+
+      Store.deleteItem(item.id);
+      assert("delete removes from catalog", !Store.item(item.id));
+      assert("delete removes from list", !Store.list(list.id).itemIds.includes(item.id));
+
+      Store.resetDemo();
+      assert("demo items", Store.get().items.length >= 10);
+      assert("demo lists", Store.get().lists.length >= 3);
+      const lindt = Store.list("l_lindt");
+      assert("lindt board has SS row", lindt.tiers[0].id === "ss");
+      assert("lindor is SS", lindt.placements.i_lindor.tier === "ss");
+      assert("bunny is D", lindt.placements.i_bunny.tier === "d");
+
+      const failed = results.filter((r) => !r.ok).length;
+      const banner = document.createElement("p");
+      banner.className = failed ? "bad" : "ok";
+      banner.id = "summary";
+      banner.textContent = failed ? failed + " failed" : "all " + results.length + " passed";
+      document.body.appendChild(banner);
+    } catch (err) {
+      const banner = document.createElement("p");
+      banner.className = "bad";
+      banner.id = "summary";
+      banner.textContent = "threw: " + err.message;
+      document.body.appendChild(banner);
+    }
+  </script>
+</body>
+</html>
